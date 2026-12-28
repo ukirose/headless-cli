@@ -1,0 +1,28 @@
+name: Probe Claude Code tools
+on: push
+permissions:
+  contents: read
+jobs:
+  tools:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ["2.1.119", "2.1.161", "2.1.337"]
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install -g @anthropic-ai/claude-code@${{ matrix.version }}
+      - name: Tools of a session without a login
+        run: |
+          mkdir -p /tmp/empty && cd /tmp/empty
+          T=Read,Grep,Glob,LS,WebFetch,WebSearch
+          claude --version
+          claude --help | grep -E -A3 -- "--tools|--permission-mode" || true
+          for flags in "" "--allowedTools $T" "--tools $T --allowedTools $T --permission-mode dontAsk"; do
+            echo "== flags: $flags"
+            timeout 40 claude -p hello --output-format stream-json --verbose $flags < /dev/null > out.jsonl 2> err.txt || echo "exit $?"
+            node -e 'const l=require("fs").readFileSync("out.jsonl","utf8").split("\n").filter(Boolean).map(x=>{try{return JSON.parse(x)}catch{return {}}});const i=l.find(e=>e.subtype==="init");console.log(i?i.permissionMode+" "+i.tools.join(","):"no init event");const r=l.find(e=>e.type==="result");console.log(r?String(r.result).slice(0,120):"no result")'
+            head -c 300 err.txt
+          done
